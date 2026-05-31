@@ -38,7 +38,7 @@ static char last_byte;
 i2c_hid_descriptor_t i2c_hid_descriptor = {
     wHIDDescLength : HID_DESCRIPTOR_LENGTH, //always 
     bcdVersion : HID_DESCRIPTOR_VERSION,//1.0 
-    wReportDescLength : sizeof(HID_KEYBOARD_REPORT_DESC), 
+    wReportDescLength : 2,//sizeof(HID_KEYBOARD_REPORT_DESC), 
     wReportDescRegister : HID_I2C_REPORT_DESCRIPTOR_REGISTER,
     wInputRegister : HID_I2C_INPUT_REGISTER, 
     wMaxInputLength : sizeof(i2c_hid_keyboard_t), 
