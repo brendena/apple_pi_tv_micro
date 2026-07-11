@@ -1,0 +1,21 @@
+menuconfig ZEPHYR_I2C_HID
+	bool "enable ZEPHYR_I2C_HID"
+	default y
+	select I2C_TARGET
+	help
+	  enable zephyr i2c hid component
+
+if ZEPHYR_I2C_HID
+
+module = I2C_HID
+module-str = I2C HID
+source "subsys/logging/Kconfig.template.log_config"
+
+config I2C_HID_MAX_SIZE_HID_BUFFER
+	int "max hid buffer size"
+	default 0
+	help
+		Required field.  Max allowed buffer to pass in
+
+
+endif # ZEPHYR_I2C_HID

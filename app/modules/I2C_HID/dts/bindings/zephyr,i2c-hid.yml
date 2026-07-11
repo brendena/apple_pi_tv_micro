@@ -1,15 +1,45 @@
 # SPDX-License-Identifier: Apache-2.0
 
-description: Zephyr I2C target EEPROM
+description: Zephyr I2C target hid
 
-compatible: "zephyr,i2c-target-eeprom"
+compatible: "zephyr,i2c-target-hid"
 
 include: [i2c-device.yaml]
 
 properties:
-  address-width:
-    type: int
-    enum: [8, 16]
+
+  int-gpios:
+    type: phandle-array
+    required: true
     description: |
-      Number of address bits used to address the EEPROM. If not specified
-      the EEPROM is assumed to have a 8-bit address.
+      irq to alert host
+  descriptor-register:
+    type: int
+    default: 0x20
+    description: | 
+      hid-descriptor-register address
+  report-descriptor-register:
+    type: int
+    default: 0x30
+    description: | 
+      hid-descriptor-register address
+  input-register:
+    type: int
+    default: 0x34
+    description: | 
+      hid-descriptor-register address
+  output-register:
+    type: int
+    default: 0x40
+    description: | 
+      hid-descriptor-register address
+  command-register:
+    type: int
+    default: 0x50
+    description: | 
+      hid-descriptor-register address
+  data-register:
+    type: int
+    default: 0x60
+    description: | 
+      hid-descriptor-register address

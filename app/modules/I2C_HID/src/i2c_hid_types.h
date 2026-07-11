@@ -9,12 +9,6 @@
 #define HID_TL_HAS_DATA (0)
 #define HID_TL_NO_DATA (1)
 
-#define HID_I2C_HID_DESCRIPTOR_REGISTER (0x20) //defined in device tree
-#define HID_I2C_REPORT_DESCRIPTOR_REGISTER (0x30)
-#define HID_I2C_INPUT_REGISTER (0x34)
-#define HID_I2C_OUTPUT_REGISTER (0x40)
-#define HID_I2C_COMMAND_REGISTER (0x50)
-#define HID_I2C_DATA_REGISTER (0x60)
 
 typedef struct __attribute__((__packed__)) 
 {

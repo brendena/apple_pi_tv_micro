@@ -1,0 +1,5 @@
+mainmenu "Application Configuration"
+
+menu "zephyr Settings"
+    source "Kconfig.zephyr"
+endmenu

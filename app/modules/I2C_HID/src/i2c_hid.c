@@ -4,319 +4,320 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#define DT_DRV_COMPAT zephyr_i2c_target_eeprom
+#define DT_DRV_COMPAT zephyr_i2c_target_hid
 
 #include <zephyr/sys/util.h>
 #include <zephyr/kernel.h>
 #include <errno.h>
 #include <zephyr/drivers/i2c.h>
 #include <string.h>
-#include <zephyr/drivers/i2c/target/eeprom.h>
 
-#define LOG_LEVEL CONFIG_I2C_LOG_LEVEL
+#include "defines.h"
+#include "i2c_hid_types.h"
+#include "i2c_hid_descriptors.h"
+#include <zephyr/drivers/gpio.h>
+
+#define LOG_LEVEL CONFIG_I2C_HID_LOG_LEVEL
 #include <zephyr/logging/log.h>
-LOG_MODULE_REGISTER(i2c_target);
+LOG_MODULE_REGISTER(i2c_HID);
 
-struct i2c_eeprom_target_data {
+struct i2c_hid_target_data {
 	const struct device *dev;
 	struct i2c_target_config config;
-	uint32_t buffer_size;
+	struct gpio_dt_spec *int_gpio;
+	i2c_hid_descriptor_t i2c_hid_descriptor;
+	uint16_t i2c_hid_descriptor_report;
 	uint8_t *buffer;
 	uint32_t buffer_idx;
-	uint32_t idx_write_cnt;
-	uint8_t address_width;
-	eeprom_target_changed_handler_t changed_handler;
-	void *changed_handler_data;
-	bool changed;
+	uint16_t reg;
+	I2C_HID_REPORT_TYPE report_type;
+    I2C_HID_CMD i2c_cmd;
+	uint8_t cmd_buff[2];
+	bool write;
 };
 
-struct i2c_eeprom_target_config {
+struct i2c_hid_target_config {
 	struct i2c_dt_spec bus;
+	struct gpio_dt_spec int_gpio;
 	uint32_t buffer_size;
 	uint8_t *buffer;
 };
 
-void eeprom_target_set_changed_callback(const struct device *dev,
-					eeprom_target_changed_handler_t handler,
-					void *user_data)
-{
-	struct i2c_eeprom_target_data *data = dev->data;
 
-	data->changed_handler = handler;
-	data->changed_handler_data = user_data;
-}
 
-size_t eeprom_target_get_size(const struct device *dev)
-{
-	struct i2c_eeprom_target_data *data = dev->data;
-
-	return data->buffer_size;
-}
-
-int eeprom_target_read_data(const struct device *dev, off_t offset,
-			    void *data, size_t len)
-{
-	struct i2c_eeprom_target_data *drv_data = dev->data;
-
-	if ((offset + len) > drv_data->buffer_size) {
-		LOG_WRN("attempt to read past device boundary");
-		return -EINVAL;
+void i2c_hid_target_set_hid(const struct device *dev){
+	struct i2c_hid_target_data *data = dev->data;
+	
+	int rc = gpio_pin_set_dt(data->int_gpio, 0);
+	if (rc < 0) {
+		LOG_ERR("interrupt gpio - coudln't set gpio ");
 	}
+}
 
-	memcpy(data, drv_data->buffer + offset, len);
+
+
+
+//include/zephyr/usb/class/hid.h
+/*
+ * @brief Callback which is called when a write request is received from the master.
+ * @param config Pointer to the target configuration.
+ */
+int sample_target_write_requested_cb(struct i2c_target_config *config)
+{
+	LOG_INF("sample target write requested");
+	struct i2c_hid_target_data *data = CONTAINER_OF(config,
+				struct i2c_hid_target_data,
+				config);
+	data->write = 1;
 	return 0;
 }
 
-int eeprom_target_write_data(const struct device *dev, off_t offset,
-			     const void *data, size_t len)
+/*
+ * @brief Callback which is called when a write is received from the master.
+ * @param config Pointer to the target configuration.
+ * @param val The byte received from the master.
+ */
+int sample_target_write_received_cb(struct i2c_target_config *config, uint8_t val)
 {
-	struct i2c_eeprom_target_data *drv_data = dev->data;
-
-	if ((offset + len) > drv_data->buffer_size) {
-		LOG_WRN("attempt to write past device boundary");
-		return -EINVAL;
+	LOG_INF("sample target write received: 0x%02x", val);
+	struct i2c_hid_target_data *data = CONTAINER_OF(config,
+					struct i2c_hid_target_data,
+					config);
+	if(data->buffer_idx == 0 ){
+		data->reg = val;
+	}else if(data->buffer_idx == 1){
+		data->reg += val << 8 ;
 	}
-
-	memcpy(drv_data->buffer + offset, data, len);
-	return 0;
-}
-
-#ifdef CONFIG_I2C_EEPROM_TARGET_RUNTIME_ADDR
-int eeprom_target_set_addr(const struct device *dev, uint8_t addr)
-{
-	const struct i2c_eeprom_target_config *cfg = dev->config;
-	struct i2c_eeprom_target_data *data = dev->data;
-	int ret;
-
-	ret = i2c_target_unregister(cfg->bus.bus, &data->config);
-	if (ret) {
-		LOG_DBG("eeprom target failed to unregister");
-		return ret;
-	}
-
-	data->config.address = addr;
-
-	return i2c_target_register(cfg->bus.bus, &data->config);
-}
-#endif /* CONFIG_I2C_EEPROM_TARGET_RUNTIME_ADDR */
-
-static int eeprom_target_write_requested(struct i2c_target_config *config)
-{
-	struct i2c_eeprom_target_data *data = CONTAINER_OF(config,
-						struct i2c_eeprom_target_data,
-						config);
-
-	LOG_DBG("eeprom: write req");
-
-	data->idx_write_cnt = 0;
-
-	return 0;
-}
-
-static int eeprom_target_read_requested(struct i2c_target_config *config,
-				       uint8_t *val)
-{
-	struct i2c_eeprom_target_data *data = CONTAINER_OF(config,
-						struct i2c_eeprom_target_data,
-						config);
-
-	*val = data->buffer[data->buffer_idx];
-
-	LOG_DBG("eeprom: read req, val=0x%x", *val);
-
-	/* Increment will be done in the read_processed callback */
-
-	return 0;
-}
-
-static int eeprom_target_write_received(struct i2c_target_config *config,
-				       uint8_t val)
-{
-	struct i2c_eeprom_target_data *data = CONTAINER_OF(config,
-						struct i2c_eeprom_target_data,
-						config);
-
-	LOG_DBG("eeprom: write done, val=0x%x", val);
-
-	/* In case EEPROM wants to be R/O, return !0 here could trigger
-	 * a NACK to the I2C controller, support depends on the
-	 * I2C controller support
-	 */
-
-	if (data->idx_write_cnt < (data->address_width >> 3)) {
-		if (data->idx_write_cnt == 0) {
-			data->buffer_idx = 0;
+	else if(data->reg == data->i2c_hid_descriptor.wCommandRegister){
+		if(data->buffer_idx == 2){
+			data->cmd_buff[0] = val;
+		}else if(data->buffer_idx == 3){
+			data->cmd_buff[1] = val;
 		}
-
-		data->buffer_idx = val | (data->buffer_idx << 8);
-		data->idx_write_cnt++;
-	} else {
-		data->buffer[data->buffer_idx++] = val;
-		data->changed = true;
+		else{
+			LOG_ERR("Can only have a 2 byte command");
+		}
+	}
+	else{
+		LOG_ERR("wrote to much unless this is to a HID def.....");
 	}
 
-	data->buffer_idx = data->buffer_idx % data->buffer_size;
 
+	data->buffer_idx++;
+	//last_byte = val;
 	return 0;
 }
 
-static int eeprom_target_read_processed(struct i2c_target_config *config,
-				       uint8_t *val)
+/*
+ * @brief Callback which is called when a read request is received from the master.
+ * @param config Pointer to the target configuration.
+ * @param val Pointer to the byte to be sent to the master.
+ */
+int sample_target_read_requested_cb(struct i2c_target_config *config, uint8_t *val)
 {
-	struct i2c_eeprom_target_data *data = CONTAINER_OF(config,
-						struct i2c_eeprom_target_data,
+
+	struct i2c_hid_target_data *data = CONTAINER_OF(config,
+						struct i2c_hid_target_data,
 						config);
-
-	/* Increment here */
-	data->buffer_idx = (data->buffer_idx + 1) % data->buffer_size;
-
-	*val = data->buffer[data->buffer_idx];
-
-	LOG_DBG("eeprom: read done, val=0x%x", *val);
-
-	/* Increment will be done in the next read_processed callback
-	 * In case of STOP, the byte won't be taken in account
-	 */
-
-	return 0;
-}
-
-static int eeprom_target_stop(struct i2c_target_config *config)
-{
-	struct i2c_eeprom_target_data *data = CONTAINER_OF(config,
-						struct i2c_eeprom_target_data,
-						config);
-	eeprom_target_changed_handler_t handler = data->changed_handler;
-
-	LOG_DBG("eeprom: stop");
-
-	data->idx_write_cnt = 0;
-
-	if (data->changed && handler != NULL) {
-		handler(data->dev, data->changed_handler_data);
+	if(data->reg == data->i2c_hid_descriptor_report)
+	{
+		LOG_INF("got here");
+		data->buffer = (unsigned char*)&data->i2c_hid_descriptor;
 	}
-	data->changed = false;
-
+	else if(data->reg == data->i2c_hid_descriptor.wReportDescRegister)
+	{
+		LOG_INF("got232323");
+		data->buffer = keyboard_hid_descriptor; 
+	}
+	else
+	{
+		LOG_INF("asdfd");
+		data->buffer = 0;
+	}
+	
+	if(data->buffer == 0)
+	{
+		*val = 0;
+	}
+	else
+	{
+		*val = data->buffer[0];
+		data->buffer_idx = 1;
+	}
+	LOG_INF("sample target read 0x%02x request: 0x%02x", data->reg, *val);
 	return 0;
 }
 
-#ifdef CONFIG_I2C_TARGET_BUFFER_MODE
-static void eeprom_target_buf_write_received(struct i2c_target_config *config,
-					     uint8_t *ptr, uint32_t len)
-{
-	struct i2c_eeprom_target_data *data = CONTAINER_OF(config,
-						struct i2c_eeprom_target_data,
+/*
+ * @brief Callback which is called when a read is processed from the master.
+ * @param config Pointer to the target configuration.
+ * @param val Pointer to the next byte to be sent to the master.
+ */
+int sample_target_read_processed_cb(struct i2c_target_config *config, uint8_t *val)
+{	
+	struct i2c_hid_target_data *data = CONTAINER_OF(config,
+						struct i2c_hid_target_data,
 						config);
-	/* The first byte(s) is offset */
-	uint32_t idx_write_cnt = 0;
 
+	if(data->buffer == 0)
+	{
+		*val = 0;
+	}
+	else
+	{
+		*val = data->buffer[data->buffer_idx];
+		data->buffer_idx++;
+	}
+	
+	LOG_INF("sample target read processed: 0x%02x", *val);
+	return 0;
+}
+
+/*
+ * @brief Callback which is called when the master sends a stop condition.
+ * @param config Pointer to the target configuration.
+ */
+int sample_target_stop_cb(struct i2c_target_config *config)
+{
+	LOG_INF("sample target stop callback");
+	struct i2c_hid_target_data *data = CONTAINER_OF(config,
+						struct i2c_hid_target_data,
+						config);
+
+	if(data->write == 0){
+		data->i2c_cmd = 0;
+		data->reg  = 0;
+		//after read happened interrupt high
+		gpio_pin_configure_dt(data->int_gpio, GPIO_OUTPUT_ACTIVE);
+	}
+
+	if(data->reg == data->i2c_hid_descriptor.wCommandRegister)
+	{
+		data->i2c_cmd = data->cmd_buff[1] & 0xf;
+		data->report_type = data->cmd_buff[0] & 0b11 >> 4;
+	
+		if(data->i2c_cmd != I2C_HID_CMD_SET_POWER)
+		{
+			gpio_pin_configure_dt(data->int_gpio, GPIO_OUTPUT_INACTIVE);
+		}
+		else
+		{                
+			if(data->report_type == 0 ){
+				//power is turned on
+			}
+			data->i2c_cmd = 0;
+		}
+	}
+	
+	data->reg = 0;
 	data->buffer_idx = 0;
-	while (idx_write_cnt < (data->address_width >> 3)) {
-		data->buffer_idx = (data->buffer_idx << 8) | *ptr++;
-		len--;
-		idx_write_cnt++;
-	}
-
-	if (len > 0) {
-		memcpy(&data->buffer[data->buffer_idx], ptr, len);
-		data->changed = true;
-	}
-}
-
-static int eeprom_target_buf_read_requested(struct i2c_target_config *config,
-					    uint8_t **ptr, uint32_t *len)
-{
-	struct i2c_eeprom_target_data *data = CONTAINER_OF(config,
-						struct i2c_eeprom_target_data,
-						config);
-
-	*ptr = &data->buffer[data->buffer_idx];
-	*len = data->buffer_size;
-
+	data->write = 0;
+	data->cmd_buff[0] = 0;
+	data->cmd_buff[1] = 0;
 	return 0;
 }
-#endif
 
-static int eeprom_target_register(const struct device *dev)
-{
-	const struct i2c_eeprom_target_config *cfg = dev->config;
-	struct i2c_eeprom_target_data *data = dev->data;
-
-	return i2c_target_register(cfg->bus.bus, &data->config);
-}
-
-static int eeprom_target_unregister(const struct device *dev)
-{
-	const struct i2c_eeprom_target_config *cfg = dev->config;
-	struct i2c_eeprom_target_data *data = dev->data;
-
-	return i2c_target_unregister(cfg->bus.bus, &data->config);
-}
-
-static DEVICE_API(i2c_target, api_funcs) = {
-	.driver_register = eeprom_target_register,
-	.driver_unregister = eeprom_target_unregister,
+static struct i2c_target_callbacks sample_target_callbacks = {
+	.write_requested = sample_target_write_requested_cb,
+	.write_received = sample_target_write_received_cb,
+	.read_requested = sample_target_read_requested_cb,
+	.read_processed = sample_target_read_processed_cb,
+	.stop = sample_target_stop_cb,
 };
 
-static const struct i2c_target_callbacks eeprom_callbacks = {
-	.write_requested = eeprom_target_write_requested,
-	.read_requested = eeprom_target_read_requested,
-	.write_received = eeprom_target_write_received,
-	.read_processed = eeprom_target_read_processed,
-#ifdef CONFIG_I2C_TARGET_BUFFER_MODE
-	.buf_write_received = eeprom_target_buf_write_received,
-	.buf_read_requested = eeprom_target_buf_read_requested,
-#endif
-	.stop = eeprom_target_stop,
-};
 
-static int i2c_eeprom_target_init(const struct device *dev)
+static int i2c_hid_target_init(const struct device *dev)
 {
-	struct i2c_eeprom_target_data *data = dev->data;
-	const struct i2c_eeprom_target_config *cfg = dev->config;
-
+	struct i2c_hid_target_data *data = dev->data;
+	const struct i2c_hid_target_config *cfg = dev->config;
 	if (!device_is_ready(cfg->bus.bus)) {
 		LOG_ERR("I2C controller device not ready");
 		return -ENODEV;
 	}
 
-	data->dev = dev;
-	data->buffer_size = cfg->buffer_size;
-	data->buffer = cfg->buffer;
-	data->config.address = cfg->bus.addr;
-	data->config.callbacks = &eeprom_callbacks;
+	if (!gpio_is_ready_dt(&cfg->int_gpio)) {
+		LOG_ERR("interrupt gpio not ready");
+		return 0;
+	}
 
+	int rc = gpio_pin_configure_dt(&cfg->int_gpio, GPIO_OUTPUT_ACTIVE);
+	if (rc < 0) {
+		LOG_ERR("failed to init interrupt gpio");
+		return 0;
+	}
+
+	rc = gpio_pin_set_dt(&cfg->int_gpio, 1);
+	if (rc < 0) {
+		LOG_ERR("interrupt gpio - coudln't set gpio ");
+		return 0;
+	}
+
+
+	data->dev = dev;
+	data->config.address = I2C_SLAVE_ADDRESS;
+	data->config.callbacks = &sample_target_callbacks;
+	data->int_gpio = &cfg->int_gpio;
+	data->write = 0;
 	return 0;
 }
 
-#define I2C_EEPROM_INIT(inst)						\
-	static struct i2c_eeprom_target_data				\
-		i2c_eeprom_target_##inst##_dev_data = {			\
-			.address_width = DT_INST_PROP_OR(inst,		\
-					address_width, 8),		\
-		};							\
-									\
-	static uint8_t							\
-	i2c_eeprom_target_##inst##_buffer[(DT_INST_PROP(inst, size))];	\
-									\
-	BUILD_ASSERT(DT_INST_PROP(inst, size) <=			\
-			(1 << DT_INST_PROP_OR(inst, address_width, 8)), \
-			"size must be <= than 2^address_width");	\
-									\
-	static const struct i2c_eeprom_target_config			\
-		i2c_eeprom_target_##inst##_cfg = {			\
-		.bus = I2C_DT_SPEC_INST_GET(inst),			\
-		.buffer_size = DT_INST_PROP(inst, size),		\
-		.buffer = i2c_eeprom_target_##inst##_buffer		\
-	};								\
-									\
+
+static int hid_target_register(const struct device *dev)
+{
+	const struct i2c_hid_target_config *cfg = dev->config;
+	struct i2c_hid_target_data *data = dev->data;
+	LOG_INF("bus  number %d", cfg->bus.bus);
+	return i2c_target_register(cfg->bus.bus, &data->config);
+}
+
+static int hid_target_unregister(const struct device *dev)
+{
+	const struct i2c_hid_target_config *cfg = dev->config;
+	struct i2c_hid_target_data *data = dev->data;
+
+	return i2c_target_unregister(cfg->bus.bus, &data->config);
+}
+
+static DEVICE_API(i2c_target, api_funcs) = {
+	.driver_register = hid_target_register,
+	.driver_unregister = hid_target_unregister,
+};
+
+
+#define I2C_HID_INIT(inst)						         \
+	static struct i2c_hid_target_data				     \
+		i2c_hid_target_##inst##_dev_data = {		     \
+			.i2c_hid_descriptor_report = DT_INST_PROP(inst, descriptor_register), \
+			.i2c_hid_descriptor = { 				     \
+				wHIDDescLength : HID_DESCRIPTOR_LENGTH,      \
+				bcdVersion : HID_DESCRIPTOR_VERSION,         \
+				wReportDescLength : sizeof(i2c_hid_descriptor_t), \
+				wReportDescRegister : DT_INST_PROP(inst, report_descriptor_register), \
+				wInputRegister : DT_INST_PROP(inst, input_register), \
+				wMaxInputLength : sizeof(i2c_hid_keyboard_t), \
+				wOutputRegister : DT_INST_PROP(inst, output_register), \
+				wMaxOutputLength : 4, 					   \
+				wCommandRegister : DT_INST_PROP(inst, command_register),\
+				wDataRegister : DT_INST_PROP(inst, data_register), \
+				wVendorID : 0,  \
+				wProductID : 0, \
+				wVersionID : 0, \
+				RESERVED : 0    \
+			}               \
+		};											\
+									                \
+	static const struct i2c_hid_target_config		\
+		i2c_hid_target_##inst##_cfg = {			\
+		.bus = I2C_DT_SPEC_INST_GET(inst),		\
+		.int_gpio = GPIO_DT_SPEC_INST_GET(inst, int_gpios),	\
+	};		                                    \
 	DEVICE_DT_INST_DEFINE(inst,					\
-			    &i2c_eeprom_target_init,			\
+			    &i2c_hid_target_init,			\
 			    NULL,			\
-			    &i2c_eeprom_target_##inst##_dev_data,	\
-			    &i2c_eeprom_target_##inst##_cfg,		\
+			    &i2c_hid_target_##inst##_dev_data,	\
+			    &i2c_hid_target_##inst##_cfg,		\
 			    POST_KERNEL,				\
 			    CONFIG_I2C_TARGET_INIT_PRIORITY,		\
 			    &api_funcs);
 
-DT_INST_FOREACH_STATUS_OKAY(I2C_EEPROM_INIT)
+DT_INST_FOREACH_STATUS_OKAY(I2C_HID_INIT)

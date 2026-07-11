@@ -1,5 +1,6 @@
 name: i2c_hid
 build:
   cmake: .
-  kconfig: kconfigsettings
-  dts_root: .
+  kconfig: Kconfig
+  settings:
+    dts_root: .

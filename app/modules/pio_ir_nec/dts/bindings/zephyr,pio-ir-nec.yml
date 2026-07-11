@@ -1,0 +1,12 @@
+description: Zephyr PIO library for nec decoding
+
+compatible: "zephyr,pio-ir-nec"
+
+include: ["raspberrypi,pico-pio-device.yaml"]
+
+properties:
+  input-gpios:
+    type: phandle-array
+    required: true
+    description: |
+      input gpio for ir decoder
