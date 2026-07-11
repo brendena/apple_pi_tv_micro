@@ -14,7 +14,6 @@
 
 #include "defines.h"
 #include "i2c_hid_types.h"
-#include "i2c_hid_descriptors.h"
 #include <zephyr/drivers/gpio.h>
 
 #define LOG_LEVEL CONFIG_I2C_HID_LOG_LEVEL
@@ -27,13 +26,18 @@ struct i2c_hid_target_data {
 	struct gpio_dt_spec *int_gpio;
 	i2c_hid_descriptor_t i2c_hid_descriptor;
 	uint16_t i2c_hid_descriptor_report;
+	uint8_t *device_hid_descriptor_buffer;
 	uint8_t *buffer;
 	uint32_t buffer_idx;
 	uint16_t reg;
 	I2C_HID_REPORT_TYPE report_type;
     I2C_HID_CMD i2c_cmd;
 	uint8_t cmd_buff[2];
+	uint8_t hid_response_buffer[CONFIG_I2C_HID_MAX_SIZE_HID_BUFFER];
+	uint16_t num_bytes_data_ready; 
 	bool write;
+	bool ready_send_data;
+	
 };
 
 struct i2c_hid_target_config {
@@ -44,14 +48,58 @@ struct i2c_hid_target_config {
 };
 
 
+char i2c_hid_target_set_i2c_hid_desc_params(const struct device *dev,
+                         uint16_t max_input_buffer,
+                         uint16_t max_output_buffer,  
+                         unsigned char *device_hid_desc_buffer, 
+                         unsigned char  device_hid_desc_size)
+{
+	struct i2c_hid_target_data *data = dev->data;
 
-void i2c_hid_target_set_hid(const struct device *dev){
+	if(max_input_buffer  > CONFIG_I2C_HID_MAX_SIZE_HID_BUFFER || 
+	   max_output_buffer > CONFIG_I2C_HID_MAX_SIZE_HID_BUFFER)
+	{
+		LOG_ERR("buffer too small");
+		return -EINVAL;
+	}
+
+	data->device_hid_descriptor_buffer = device_hid_desc_buffer;
+	data->i2c_hid_descriptor.wMaxInputLength = max_input_buffer;
+	data->i2c_hid_descriptor.wMaxOutputLength = max_output_buffer;
+	data->i2c_hid_descriptor.wReportDescLength = device_hid_desc_size;
+
+	return 0;
+}
+
+
+
+
+char i2c_hid_target_set_hid_buffer(const struct device *dev, void * buff, uint16_t buff_size){
 	struct i2c_hid_target_data *data = dev->data;
 	
-	int rc = gpio_pin_set_dt(data->int_gpio, 0);
+	if(buff_size > CONFIG_I2C_HID_MAX_SIZE_HID_BUFFER)
+	{
+		LOG_ERR("buffer size is too large");
+		return -EINVAL;
+	}
+	if(data->ready_send_data == 0)
+	{
+		LOG_WRN("sending data early");
+		return -EAGAIN;
+	}
+
+
+	memcpy(data->hid_response_buffer, (unsigned char*)&buff_size, sizeof(buff_size));
+	memcpy(&data->hid_response_buffer[2], buff, buff_size);
+	data->num_bytes_data_ready = buff_size;
+
+	int rc = gpio_pin_configure_dt(data->int_gpio, GPIO_OUTPUT_ACTIVE);
 	if (rc < 0) {
 		LOG_ERR("interrupt gpio - coudln't set gpio ");
 	}
+	
+
+	return 0;
 }
 
 
@@ -121,17 +169,22 @@ int sample_target_read_requested_cb(struct i2c_target_config *config, uint8_t *v
 						config);
 	if(data->reg == data->i2c_hid_descriptor_report)
 	{
-		LOG_INF("got here");
+		LOG_INF("read - descriptor_report");
 		data->buffer = (unsigned char*)&data->i2c_hid_descriptor;
 	}
 	else if(data->reg == data->i2c_hid_descriptor.wReportDescRegister)
 	{
-		LOG_INF("got232323");
-		data->buffer = keyboard_hid_descriptor; 
+		LOG_INF("read - ReportDescRegister");
+		data->buffer = data->device_hid_descriptor_buffer;
+		data->ready_send_data = 1; 
+	}
+	else if(data->num_bytes_data_ready > 0)
+	{
+		data->buffer = data->hid_response_buffer;		
 	}
 	else
 	{
-		LOG_INF("asdfd");
+		LOG_INF("read - blank");
 		data->buffer = 0;
 	}
 	
@@ -167,9 +220,9 @@ int sample_target_read_processed_cb(struct i2c_target_config *config, uint8_t *v
 	{
 		*val = data->buffer[data->buffer_idx];
 		data->buffer_idx++;
+		LOG_INF("sample target read processed: 0x%02x", *val);
 	}
 	
-	LOG_INF("sample target read processed: 0x%02x", *val);
 	return 0;
 }
 
@@ -179,7 +232,6 @@ int sample_target_read_processed_cb(struct i2c_target_config *config, uint8_t *v
  */
 int sample_target_stop_cb(struct i2c_target_config *config)
 {
-	LOG_INF("sample target stop callback");
 	struct i2c_hid_target_data *data = CONTAINER_OF(config,
 						struct i2c_hid_target_data,
 						config);
@@ -187,8 +239,9 @@ int sample_target_stop_cb(struct i2c_target_config *config)
 	if(data->write == 0){
 		data->i2c_cmd = 0;
 		data->reg  = 0;
+		data->num_bytes_data_ready = 0;
 		//after read happened interrupt high
-		gpio_pin_configure_dt(data->int_gpio, GPIO_OUTPUT_ACTIVE);
+		gpio_pin_configure_dt(data->int_gpio, GPIO_OUTPUT_INACTIVE);
 	}
 
 	if(data->reg == data->i2c_hid_descriptor.wCommandRegister)
@@ -198,7 +251,7 @@ int sample_target_stop_cb(struct i2c_target_config *config)
 	
 		if(data->i2c_cmd != I2C_HID_CMD_SET_POWER)
 		{
-			gpio_pin_configure_dt(data->int_gpio, GPIO_OUTPUT_INACTIVE);
+			gpio_pin_configure_dt(data->int_gpio, GPIO_OUTPUT_ACTIVE);
 		}
 		else
 		{                
@@ -214,6 +267,7 @@ int sample_target_stop_cb(struct i2c_target_config *config)
 	data->write = 0;
 	data->cmd_buff[0] = 0;
 	data->cmd_buff[1] = 0;
+	LOG_INF("sample target stop callback");
 	return 0;
 }
 
@@ -230,6 +284,8 @@ static int i2c_hid_target_init(const struct device *dev)
 {
 	struct i2c_hid_target_data *data = dev->data;
 	const struct i2c_hid_target_config *cfg = dev->config;
+	int rc = 0;
+
 	if (!device_is_ready(cfg->bus.bus)) {
 		LOG_ERR("I2C controller device not ready");
 		return -ENODEV;
@@ -237,21 +293,14 @@ static int i2c_hid_target_init(const struct device *dev)
 
 	if (!gpio_is_ready_dt(&cfg->int_gpio)) {
 		LOG_ERR("interrupt gpio not ready");
-		return 0;
+		return -ENODEV;
 	}
 
-	int rc = gpio_pin_configure_dt(&cfg->int_gpio, GPIO_OUTPUT_ACTIVE);
+	rc = gpio_pin_configure_dt(&cfg->int_gpio, GPIO_OUTPUT_INACTIVE);
 	if (rc < 0) {
 		LOG_ERR("failed to init interrupt gpio");
-		return 0;
+		return -EINVAL;
 	}
-
-	rc = gpio_pin_set_dt(&cfg->int_gpio, 1);
-	if (rc < 0) {
-		LOG_ERR("interrupt gpio - coudln't set gpio ");
-		return 0;
-	}
-
 
 	data->dev = dev;
 	data->config.address = I2C_SLAVE_ADDRESS;
@@ -294,9 +343,9 @@ static DEVICE_API(i2c_target, api_funcs) = {
 				wReportDescLength : sizeof(i2c_hid_descriptor_t), \
 				wReportDescRegister : DT_INST_PROP(inst, report_descriptor_register), \
 				wInputRegister : DT_INST_PROP(inst, input_register), \
-				wMaxInputLength : sizeof(i2c_hid_keyboard_t), \
+				wMaxInputLength : 0, \
 				wOutputRegister : DT_INST_PROP(inst, output_register), \
-				wMaxOutputLength : 4, 					   \
+				wMaxOutputLength : 0, 					   \
 				wCommandRegister : DT_INST_PROP(inst, command_register),\
 				wDataRegister : DT_INST_PROP(inst, data_register), \
 				wVendorID : 0,  \

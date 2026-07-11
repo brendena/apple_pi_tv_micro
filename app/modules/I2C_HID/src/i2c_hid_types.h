@@ -5,9 +5,6 @@
 #define HID_DESCRIPTOR_LENGTH (30) // always 30
 #define HID_DESCRIPTOR_VERSION (0x0100) // always 0x0100
 
-//trigger line
-#define HID_TL_HAS_DATA (0)
-#define HID_TL_NO_DATA (1)
 
 
 typedef struct __attribute__((__packed__)) 
@@ -52,21 +49,3 @@ typedef enum I2C_HID_REPORT_TYPE
     I2C_HID_REPORT_TYPE_OUTPUT,
     I2C_HID_REPORT_TYPE_FEATURE,
 }I2C_HID_REPORT_TYPE;
-
-
-typedef struct __attribute__((__packed__)) 
-{
-    unsigned short length;
-    unsigned char button;
-    char x;
-    char y;
-    char wheel;
-} i2c_hid_mouse_t;
-
-typedef struct __attribute__((__packed__)) 
-{
-    unsigned short length;
-    unsigned char mod_key;
-    char reserved;
-    unsigned char keypress[6];
-} i2c_hid_keyboard_t;

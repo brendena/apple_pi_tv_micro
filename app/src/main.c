@@ -12,6 +12,7 @@
 #include <zephyr/drivers/i2c.h>
 #include <zephyr/logging/log.h>
 #include "i2c_hid.h"
+#include "i2c_hid_common_descriptors.h"
 
 
 LOG_MODULE_REGISTER(main, LOG_LEVEL_DBG);
@@ -41,9 +42,18 @@ int main(void)
 	if (!device_is_ready(i2c_hid)) {
 		return 0;
 	}
+	
+	if(i2c_hid_target_set_i2c_hid_desc_params(i2c_hid, 
+						   sizeof(i2c_hid_keyboard_t), 0, 
+						   keyboard_hid_descriptor, 
+						   sizeof(keyboard_hid_descriptor)) < 0)
+	{
+		LOG_ERR("Failed to register i2c target driver\n");
+		return 0;
+	}
 
 	if (i2c_target_driver_register(i2c_hid) < 0) {
-		LOG_INF("Failed to register i2c target driver\n");
+		LOG_ERR("Failed to register i2c target driver\n");
 		return 0;
 	}
 
@@ -56,16 +66,23 @@ int main(void)
 		return 0;
 	}
 
+	i2c_hid_keyboard_t keypress = {0};
 	while (1) {
 		ret = gpio_pin_toggle_dt(&led);
 		if (ret < 0) {
 			return 0;
 		}
 
-		i2c_hid_target_set_hid(i2c_hid);
+		keypress.keypress[0] = 0x04;
+		i2c_hid_target_set_hid_buffer(i2c_hid, &keypress, sizeof(keypress));
 
 		led_state = !led_state;
 		printf("LED state: %s\n", led_state ? "ON" : "OFF");
+		k_msleep(10);
+
+
+		keypress.keypress[0] = 0x00;
+		i2c_hid_target_set_hid_buffer(i2c_hid, &keypress, sizeof(keypress));
 		k_msleep(SLEEP_TIME_MS);
 	}
 	return 0;

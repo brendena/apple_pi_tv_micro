@@ -57,7 +57,7 @@ i2c0 - 27, 28
         status = "okay";
         compatible = "zephyr,i2c-target-hid";
         reg = <0x21>;
-        int-gpios = <&gpio0 8 GPIO_ACTIVE_HIGH>;
+        int-gpios = <&gpio0 8 GPIO_ACTIVE_LOW>;
     };
 };
 
