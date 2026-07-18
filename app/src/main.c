@@ -13,6 +13,7 @@
 #include <zephyr/logging/log.h>
 #include "i2c_hid.h"
 #include "i2c_hid_common_descriptors.h"
+#include "pio_ir_nec.h"
 
 
 LOG_MODULE_REGISTER(main, LOG_LEVEL_DBG);
@@ -33,6 +34,14 @@ static char last_byte;
 
 static const struct device *i2c_hid = DEVICE_DT_GET(DT_NODELABEL(i2c_hid));
 
+static const struct device *pio_nec = DEVICE_DT_GET(DT_NODELABEL(pio_nec));
+
+void pio_ir_message_callback(const struct device *dev, uint8_t address,
+				      uint8_t command)
+{
+	LOG_INF("got something");
+}
+
 int main(void)
 {
 	int ret;
@@ -42,6 +51,12 @@ int main(void)
 	if (!device_is_ready(i2c_hid)) {
 		return 0;
 	}
+
+	if(!device_is_ready(pio_nec)) {
+		return 0;
+	}
+
+	pio_ir_nec_set_callback(pio_nec, pio_ir_message_callback);
 	
 	if(i2c_hid_target_set_i2c_hid_desc_params(i2c_hid, 
 						   sizeof(i2c_hid_keyboard_t), 0, 

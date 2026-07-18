@@ -61,13 +61,11 @@ i2c0 - 27, 28
     };
 };
 
-/*
 &pio0 {
 	status = "okay";
-    pio-nec : pio-nec {
-        status = "okay";
-        compatible = "zephyr,pio-ir-nec"
-        input-gpios = <&gpio0 10 GPIO_ACTIVE_LOW>;
-    }
-}
-*/
+	pio_nec: pio-nec {
+		status = "okay";
+		compatible = "zephyr,pio-ir-nec";
+		input-gpios = <&gpio0 28 GPIO_ACTIVE_LOW>;
+	};
+};

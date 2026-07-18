@@ -1,1 +1,1 @@
-add_subdirectory(src)
+add_subdirectory_ifdef(CONFIG_PIO_IR_NEC src)

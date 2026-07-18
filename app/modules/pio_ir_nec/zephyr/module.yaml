@@ -1,6 +1,6 @@
 name: pio_ir_nec
 build:
   cmake: .
-  kconfig: kconfig
+  kconfig: Kconfig
   settings:
     dts_root: .

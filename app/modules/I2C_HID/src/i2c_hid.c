@@ -96,6 +96,7 @@ char i2c_hid_target_set_hid_buffer(const struct device *dev, void * buff, uint16
 	int rc = gpio_pin_configure_dt(data->int_gpio, GPIO_OUTPUT_ACTIVE);
 	if (rc < 0) {
 		LOG_ERR("interrupt gpio - coudln't set gpio ");
+		return rc;
 	}
 	
 

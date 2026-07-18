@@ -46,6 +46,8 @@ data_bit:
 
 
 % c-sdk {
+#include "hardware/clocks.h"
+
 static inline void nec_receive_program_init (PIO pio, uint sm, uint offset, uint pin) {
 
     // Set the GPIO function of the pin (connect the PIO to the pad)
