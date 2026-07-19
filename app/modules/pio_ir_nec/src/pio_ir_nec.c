@@ -9,6 +9,7 @@
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
 #include <zephyr/drivers/misc/pio_rpi_pico/pio_rpi_pico.h>
+#include <zephyr/irq.h>
 #include <zephyr/kernel.h>
 
 #include <zephyr/logging/log.h>
@@ -19,6 +20,7 @@ LOG_MODULE_REGISTER(pio_ir_nec, CONFIG_PIO_IR_NEC_LOG_LEVEL);
 
 struct pio_ir_nec_config {
 	const struct device *piodev;
+	void (*irq_config)(const struct device *dev);
 	uint8_t pin;
 };
 
@@ -27,6 +29,7 @@ struct pio_ir_nec_data {
 	size_t sm;
 	struct k_work_delayable poll_work;
 	pio_ir_nec_callback_t callback;
+	pio_ir_nec_repeat_callback_t repeat_callback;
 };
 
 /*
@@ -37,28 +40,37 @@ struct pio_ir_nec_data {
 static void pio_ir_nec_decode(const struct device *dev, uint32_t frame)
 {
 	struct pio_ir_nec_data *data = dev->data;
-	uint8_t address = frame & 0xFF;
-	uint8_t address_inv = (frame >> 8) & 0xFF;
-	uint8_t command = (frame >> 16) & 0xFF;
-	uint8_t command_inv = (frame >> 24) & 0xFF;
+	uint16_t address = frame & 0xFFFF;
+	uint16_t command = (frame >> 16) & 0xFFFF;
 
-	if ((uint8_t)~address_inv != address) {
-		LOG_WRN("%s: bad address check (%02x/%02x)", dev->name, address, address_inv);
-		return;
-	}
 
-	if ((uint8_t)~command_inv != command) {
-		LOG_WRN("%s: bad command check (%02x/%02x)", dev->name, command, command_inv);
-		return;
-	}
 
-	LOG_DBG("%s: address=0x%02x command=0x%02x", dev->name, address, command);
+	LOG_DBG("%s: address=0x%04x command=0x%04x", dev->name, address, command);
 
 	if (data->callback) {
 		data->callback(dev, address, command);
 	}
 }
 
+/*
+ * PIO0_IRQ_0 fires when the PIO program executes `irq set 0`, i.e. it detected a
+ * NEC repeat frame. Clear the PIO flag and forward the event to the user callback.
+ */
+static void pio_ir_nec_isr(const struct device *dev)
+{
+	const struct pio_ir_nec_config *config = dev->config;
+	struct pio_ir_nec_data *data = dev->data;
+	PIO pio = pio_rpi_pico_get_pio(config->piodev);
+
+	pio_interrupt_clear(pio, 0);
+
+	if (data->repeat_callback) {
+		data->repeat_callback(dev);
+	}
+}
+
+
+//Why are we polling????
 static void pio_ir_nec_poll(struct k_work *work)
 {
 	struct k_work_delayable *dwork = k_work_delayable_from_work(work);
@@ -74,11 +86,16 @@ static void pio_ir_nec_poll(struct k_work *work)
 	k_work_reschedule(dwork, K_MSEC(CONFIG_PIO_IR_NEC_POLL_INTERVAL_MS));
 }
 
-int pio_ir_nec_set_callback(const struct device *dev, pio_ir_nec_callback_t callback)
+int pio_ir_nec_set_callback(const struct device *dev, pio_ir_nec_callback_t callback, pio_ir_nec_repeat_callback_t repeat_callback)
 {
 	struct pio_ir_nec_data *data = dev->data;
 
-	data->callback = callback;
+	if(callback != NULL){
+		data->callback = callback;
+	}
+	if(repeat_callback != NULL){
+		data->repeat_callback = repeat_callback;
+	}
 
 	return 0;
 }
@@ -108,6 +125,8 @@ static int pio_ir_nec_init(const struct device *dev)
 
 	nec_receive_program_init(pio, data->sm, offset, config->pin);
 
+	config->irq_config(dev);
+
 	data->dev = dev;
 	k_work_init_delayable(&data->poll_work, pio_ir_nec_poll);
 	k_work_schedule(&data->poll_work, K_MSEC(CONFIG_PIO_IR_NEC_POLL_INTERVAL_MS));
@@ -118,8 +137,17 @@ static int pio_ir_nec_init(const struct device *dev)
 #define PIO_IR_NEC_INIT(inst)                                                             \
 	static struct pio_ir_nec_data pio_ir_nec_data_##inst;                              \
                                                                                            \
+	static void pio_ir_nec_irq_config_##inst(const struct device *dev)                 \
+	{                                                                                  \
+		IRQ_CONNECT(DT_IRQ_BY_IDX(DT_INST_PARENT(inst), 0, irq),                   \
+			    DT_IRQ_BY_IDX(DT_INST_PARENT(inst), 0, priority),             \
+			    pio_ir_nec_isr, DEVICE_DT_INST_GET(inst), 0);                 \
+		irq_enable(DT_IRQ_BY_IDX(DT_INST_PARENT(inst), 0, irq));                   \
+	}                                                                                  \
+                                                                                           \
 	static const struct pio_ir_nec_config pio_ir_nec_config_##inst = {                 \
 		.piodev = DEVICE_DT_GET(DT_INST_PARENT(inst)),                             \
+		.irq_config = pio_ir_nec_irq_config_##inst,                                \
 		.pin = DT_INST_GPIO_PIN(inst, input_gpios),                                \
 	};                                                                                 \
                                                                                            \

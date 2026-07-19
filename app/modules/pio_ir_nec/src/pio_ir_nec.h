@@ -17,8 +17,17 @@
  * @param address  8 bit device address (already validated against its complement).
  * @param command  8 bit command byte (already validated against its complement).
  */
-typedef void (*pio_ir_nec_callback_t)(const struct device *dev, uint8_t address,
-				      uint8_t command);
+typedef void (*pio_ir_nec_callback_t)(const struct device *dev, uint16_t address,
+				      uint16_t command);
+
+
+
+/**
+ * @brief Callback invoked whenever a valid NEC repeat message happens.
+ */
+typedef void (*pio_ir_nec_repeat_callback_t)(const struct device *dev);
+
+
 
 /**
  * @brief Register the callback used to report decoded NEC frames.
@@ -28,6 +37,6 @@ typedef void (*pio_ir_nec_callback_t)(const struct device *dev, uint8_t address,
  *
  * @retval 0 on success.
  */
-int pio_ir_nec_set_callback(const struct device *dev, pio_ir_nec_callback_t callback);
+int pio_ir_nec_set_callback(const struct device *dev, pio_ir_nec_callback_t callback, pio_ir_nec_repeat_callback_t repeat_callback);
 
 #endif /* ZEPHYR_MODULES_PIO_IR_NEC_PIO_IR_NEC_H_ */

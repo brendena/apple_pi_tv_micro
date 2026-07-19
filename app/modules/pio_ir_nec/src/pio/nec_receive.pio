@@ -19,34 +19,41 @@
 ; Input Shift Register should be configured to shift right and autopush after 32 bits, as in the
 ; initialisation function below.
 ;
-.define BURST_LOOP_COUNTER 30                   ; the detection threshold for a 'frame sync' burst
-.define BIT_SAMPLE_DELAY 15                     ; how long to wait after the end of the burst before sampling
+.define BURST_LOOP_COUNTER 30
+.define BIT_SAMPLE_DELAY   14      ; makes it time better
+.define GAP_LOOP_COUNTER   30      ; ~60 ticks, sits between the 40-tick repeat gap and 80-tick frame gap
 
 .wrap_target
-
 next_burst:
     set X, BURST_LOOP_COUNTER
-    wait 0 pin 0                                ; wait for the next burst to start
-
+    wait 0 pin 0                    ; wait for a burst to start
 burst_loop:
-    jmp pin data_bit                            ; the burst ended before the counter expired
-    jmp X-- burst_loop                          ; wait for the burst to end
-
-                                                ; the counter expired - this is a sync burst
-    mov ISR, NULL                               ; reset the Input Shift Register
-    wait 1 pin 0                                ; wait for the sync burst to finish
-    jmp next_burst                              ; wait for the first data bit
-
+    jmp pin data_bit                ; burst ended early -> it's a data bit
+    jmp X-- burst_loop              ; still bursting -> keep counting
+                                    ; X expired -> this is a 9 ms leader burst
+    mov ISR, NULL                   ; clear shift register + bit counter
+    wait 1 pin 0                    ; wait for the leader burst to end
+                                    ; --- now in the gap after the leader ---
+    set Y, GAP_LOOP_COUNTER
+gap_loop:
+    jmp pin gap_high                ; pin still high -> gap still open
+    jmp is_repeat                   ; pin dropped early (~2.25 ms) -> repeat
+gap_high:
+    jmp Y-- gap_loop                ; count the gap down
+                                    ; Y expired (~4.5 ms) -> full frame follows
+    jmp next_burst                  ; go collect the 32 data bits
+is_repeat:
+    irq set 0                       ; tell the CPU a repeat arrived
+    wait 1 pin 0                    ; let the lone stop burst finish
+    jmp next_burst                  ; resync
 data_bit:
-    nop [ BIT_SAMPLE_DELAY - 1 ]                ; wait for 1.5 burst periods before sampling the bit value
-    in PINS, 1                                  ; if the next burst has started then detect a '0' (short gap)
-                                                ; otherwise detect a '1' (long gap)
-                                                ; after 32 bits the ISR will autopush to the receive FIFO
+    nop [ BIT_SAMPLE_DELAY - 1 ]
+    in PINS, 1
 .wrap
-
 
 % c-sdk {
 #include "hardware/clocks.h"
+
 
 static inline void nec_receive_program_init (PIO pio, uint sm, uint offset, uint pin) {
 
@@ -87,6 +94,10 @@ static inline void nec_receive_program_init (PIO pio, uint sm, uint offset, uint
     float div = clock_get_hz (clk_sys) / (10.0 / 562.5e-6);
     sm_config_set_clkdiv (&c, div);
 
+
+    // configure irq
+    pio_set_irq0_source_enabled(pio, pis_interrupt0, true);
+
     // Apply the configuration to the state machine
     //
     pio_sm_init (pio, sm, offset, &c);
@@ -94,5 +105,7 @@ static inline void nec_receive_program_init (PIO pio, uint sm, uint offset, uint
     // Set the state machine running
     //
     pio_sm_set_enabled (pio, sm, true);
+
+
 }
 %}

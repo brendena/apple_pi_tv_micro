@@ -36,10 +36,14 @@ static const struct device *i2c_hid = DEVICE_DT_GET(DT_NODELABEL(i2c_hid));
 
 static const struct device *pio_nec = DEVICE_DT_GET(DT_NODELABEL(pio_nec));
 
-void pio_ir_message_callback(const struct device *dev, uint8_t address,
-				      uint8_t command)
+void pio_ir_message_callback(const struct device *dev, uint16_t address, uint16_t command)
 {
 	LOG_INF("got something");
+}
+
+void pio_nec_repeat_call(const struct device *dev)
+{
+	LOG_INF("repeat");
 }
 
 int main(void)
@@ -56,7 +60,7 @@ int main(void)
 		return 0;
 	}
 
-	pio_ir_nec_set_callback(pio_nec, pio_ir_message_callback);
+	pio_ir_nec_set_callback(pio_nec, pio_ir_message_callback, NULL);
 	
 	if(i2c_hid_target_set_i2c_hid_desc_params(i2c_hid, 
 						   sizeof(i2c_hid_keyboard_t), 0, 
