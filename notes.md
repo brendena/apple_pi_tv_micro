@@ -1,5 +1,5 @@
 ## sending files
-* scp ./zephyr.elf  pi@raspberrypi.local:~/Downloads/
+* scp ./build/zephyr/zephyr.elf  pi@raspberrypi.local:~/Downloads/
 
 ## programmiong
 only works with raspberry pi 4 since this is bit banged 
